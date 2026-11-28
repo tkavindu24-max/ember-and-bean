@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember &amp; Bean</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500&family=DM+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#f3eadc;color:#3a2115;font-family:'DM Sans',sans-serif}
+  canvas{position:fixed;inset:0;display:block}
+  nav{position:fixed;inset:0 0 auto;z-index:3;display:flex;justify-content:space-between;align-items:center;padding:20px 6vw 34px;background:linear-gradient(#f3eadc 45%,#f3eadc00)}
+  nav b{font:500 24px Fraunces,serif}
+  nav a{color:inherit;text-decoration:none;margin-left:28px;font-size:14px}
+  .copy{position:fixed;z-index:2;left:6vw;top:30vh;width:min(38vw,520px);opacity:0;visibility:hidden}
+  .copy small{letter-spacing:.25em;font-size:11px;color:#9a6a45}
+  .copy h1{font:500 clamp(34px,5.4vw,82px)/1.02 Fraunces,serif;text-transform:uppercase;margin:14px 0 18px}
+  .copy p{font-size:17px;line-height:1.6;max-width:360px}
+  .copy button{margin-top:26px;background:#5a2c17;color:#fff6ea;border:0;border-radius:40px;padding:14px 28px;font:600 13px 'DM Sans',sans-serif;cursor:pointer}
+  #bar{position:fixed;left:0;top:0;height:3px;background:#8a4a24;z-index:4;width:0}
+  #track{height:800vh}
+  #msg{position:fixed;bottom:20px;left:6vw;font-size:13px;z-index:2}
+  @media(max-width:760px){
+    nav a{display:none}
+    .copy{left:0;top:0;width:100%;padding:11vh 6vw 56px;background:linear-gradient(#f3eadc 78%,#f3eadc00)}
+    .copy p{font-size:14px}
+    .copy button{margin-top:14px;padding:11px 20px}
+  }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="bar"></div>
+<nav><b>Ember &amp; Bean</b><div><a href="#">Home</a><a href="#">About</a><a href="#">Our Beans</a><a href="#">Contact</a></div></nav>
+<div class="copy" id="c1"><small>IT STARTS WITH THE BEAN</small><h1>Good coffee takes shape</h1><p>From carefully selected beans to your perfect daily pour.</p><button data-go="0.42">Discover the process</button></div>
+<div class="copy" id="c2"><small>THE METHOD</small><h1>The brew</h1><p>Fresh grounds, hot water and patience. Every drop carries the flavour.</p><button data-go="0.9">See the pour</button></div>
+<div class="copy" id="c3"><small>THE RESULT</small><h1>The pour</h1><p>Warm, rich and smooth. Made to slow your morning down.</p><button data-go="0">Start again</button></div>
+<div id="msg">Loading… (internet connection එකක් ඕන)</div>
+<div id="track"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const BG = new THREE.Color('#f3eadc');
+scene.background = BG;
+renderer.toneMapping = THREE.NoToneMapping;
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
+const sun = new THREE.DirectionalLight('#fff1dc', 1.6);
+sun.castShadow = true; sun.shadow.mapSize.set(1024,1024);
+Object.assign(sun.shadow.camera,{left:-8,right:8,top:8,bottom:-8});
+sun.shadow.bias = -0.0005;
+scene.add(sun, sun.target);
+
+// ---------- materials ----------
+const std = (color, roughness=.5, metalness=0, extra={}) => new THREE.MeshStandardMaterial({color, roughness, metalness, envMapIntensity:.7, ...extra});
+const glass = new THREE.MeshPhysicalMaterial({color:'#ffffff', roughness:.04, metalness:0, transparent:true, opacity:.2, envMapIntensity:2, clearcoat:1, side:THREE.DoubleSide, depthWrite:false});
+const roast = std('#4a2210', .38), crema = std('#a8642f', .35), brew = std('#35140a', .15);
+const liquid = std('#6a2c0c', .12);
+const steel = std('#2b2624', .3, .85), chrome = std('#bdb3a8', .22, 1), tan = std('#d6a275', .65), ceramic = std('#e2d7c8', .4);
+
+const mesh = (geo, mat, parent=scene, x=0, y=0, z=0) => {
+  const m = new THREE.Mesh(geo, mat); m.position.set(x,y,z);
+  m.castShadow = !mat.transparent; m.receiveShadow = !mat.transparent;
+  parent.add(m); return m;
+};
+const lathe = pts => new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(...p)), 72);
+const group = (parent=scene) => { const g = new THREE.Group(); parent.add(g); return g; };
+const world = group();  // everything lives here (moved sideways on desktop)
+
+// ---------- coffee bean (sphere + carved crease) ----------
+function beanGeometry(){
+  const g = new THREE.SphereGeometry(1, 96, 96), a = g.attributes.position;
+  for (let i=0;i<a.count;i++){
+    let x=a.getX(i), y=a.getY(i), z=a.getZ(i);
+    const crease = Math.exp(-Math.pow((x - .16*Math.sin(y*3))/.085, 2)) * (z>0 ? 1-y*y*.6 : 0);
+    const bump = 1 + .008*Math.sin(x*23)*Math.sin(y*19)*Math.sin(z*17);
+    a.setXYZ(i, x*.78*bump, y*1.12*bump, (z*(z>0?.5:.62) - crease*.2)*bump);
+  }
+  g.computeVertexNormals(); return g;
+}
+const beanGeo = beanGeometry();
+const bean = group(world); mesh(beanGeo, roast, bean);
+const ring = mesh(new THREE.TorusGeometry(2.25, .24, 32, 160), tan, world, 0, 0, -.9);
+const orbs = [[-1.9,2.6,-2,.28],[3,1.9,-1.5,.42],[2.7,-2,-1,.22],[-2.4,-2.3,-2,.6],[1.2,3.1,-3,.18],[3.4,-6,-3,.55],[-2.6,-8.5,-3,.3],[3,-12.4,-2,.6],[-2.2,-16,-1.5,.35]]
+  .map(([x,y,z,r]) => mesh(new THREE.SphereGeometry(r,40,40), tan, world, x,y,z));
+const minis = Array.from({length:14}, (_,i) => { const m = mesh(beanGeo, roast, world); m.scale.setScalar(.11+(i%3)*.035); return m; });
+
+// ---------- grinder ----------
+const grinder = group(world);
+mesh(new THREE.CylinderGeometry(1.15,1.15,1.15,72), steel, grinder).rotation.x = Math.PI/2;
+mesh(new THREE.TorusGeometry(1.12,.09,24,96), chrome, grinder, 0,0,.6);
+mesh(new THREE.CircleGeometry(.98,72), std('#120e0d',.6,.5), grinder, 0,0,.59);
+const burr = group(grinder); burr.position.z = .66;
+for (let i=0;i<24;i++){
+  const a=i/24*Math.PI*2, t=mesh(new THREE.ConeGeometry(.09,.3,4), chrome, burr, Math.cos(a)*.78, Math.sin(a)*.78, 0);
+  t.rotation.z = a + Math.PI/2;
+}
+for (let i=0;i<3;i++) mesh(new THREE.BoxGeometry(.13,1.35,.08), chrome, burr).rotation.z = i*Math.PI/3;
+mesh(new THREE.SphereGeometry(.18,32,32), chrome, burr, 0,0,.06);
+mesh(new THREE.CylinderGeometry(.55,.7,.4,48), steel, grinder, 0,1.25,0);
+mesh(lathe([[.5,0],[1,1.35],[1.04,1.4]]), glass, grinder, 0,1.4,0);
+mesh(new THREE.CylinderGeometry(1.06,1.06,.16,64), steel, grinder, 0,2.86,0);
+for (let i=0;i<110;i++){
+  const h=Math.random()*.95, r=Math.sqrt(Math.random())*(.38+h*.33), a=Math.random()*7;
+  const m=mesh(beanGeo, roast, grinder, Math.cos(a)*r, 1.55+h, Math.sin(a)*r);
+  m.scale.setScalar(.13); m.rotation.set(Math.random()*7,Math.random()*7,Math.random()*7);
+}
+mesh(new THREE.CylinderGeometry(.62,.72,1.7,48), std('#b98a62',.35,.7), grinder, 0,-.35,-1);
+
+// ---------- glass spiral + dripper + carafe  (y = -7) ----------
+const brewer = group(world); brewer.position.y = -7;
+const helix = [];
+for (let i=0;i<=200;i++){ const t=i/200, a=t*Math.PI*6, r=1.05-.35*t; helix.push(new THREE.Vector3(Math.cos(a)*r, 4.7-t*3.4, Math.sin(a)*r)); }
+const spiral = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix), 400, .065, 16), glass.clone(), brewer);
+spiral.material.opacity = .42;
+mesh(lathe([[.28,0],[.36,.06],[1.2,1.1],[1.28,1.14]]), glass, brewer, 0,.1,0);
+for (let i=0;i<28;i++){
+  const a=i/28*Math.PI*2;
+  const curve=new THREE.LineCurve3(new THREE.Vector3(Math.cos(a)*.37,.17,Math.sin(a)*.37), new THREE.Vector3(Math.cos(a)*1.2,1.2,Math.sin(a)*1.2));
+  mesh(new THREE.TubeGeometry(curve,2,.017,6), glass, brewer);
+}
+mesh(new THREE.TorusGeometry(1.27,.045,16,96), glass, brewer, 0,1.24,0).rotation.x = Math.PI/2;
+mesh(new THREE.CylinderGeometry(.75,.75,.12,64), glass, brewer, 0,.05,0);
+const bed = group(brewer); bed.position.y = .2;
+mesh(lathe([[0,0],[.3,0],[.98,.82],[.6,.9],[0,.98]]), std('#4b2310',.95), bed);
+const carafeShape = [[0,0],[.95,0],[1.2,.18],[1.25,.7],[1.02,1.4],[.62,1.9],[.6,2.15],[.72,2.28]];
+mesh(lathe(carafeShape), glass, brewer, 0,-2.3,0);
+mesh(new THREE.TorusGeometry(.82,.075,16,64,Math.PI), glass, brewer, 1.05,-1.2,0).rotation.z = -Math.PI/2;
+const fill = group(brewer); fill.position.y = -2.27;
+mesh(lathe([[0,0],[.92,0],[1.15,.18],[1.19,.68],[1.0,1.3],[0,1.3]]), liquid, fill);
+
+// ---------- cup + serving jug  (y = -14) ----------
+const pour = group(world); pour.position.y = -14;
+const cup = group(pour); cup.position.y = -1.7;
+mesh(lathe([[0,0],[.6,0],[.68,.1],[1.05,.38],[1.25,.85],[1.3,1.45],[1.22,1.46],[1.16,.9],[.95,.46],[0,.22]]), ceramic, cup);
+mesh(new THREE.TorusGeometry(.43,.11,20,64,Math.PI*1.35), ceramic, cup, 1.3,.82,0).rotation.z = -Math.PI*.67;
+mesh(lathe([[0,-.12],[1,-.12],[1.95,.06],[2,.13],[1.85,.11],[1,-.02],[0,-.02]]), ceramic, cup);
+
+// latte art is painted on a 2D canvas, then used as a texture
+const art = document.createElement('canvas'); art.width = art.height = 512;
+const ctx = art.getContext('2d');
+const artTex = new THREE.CanvasTexture(art); artTex.colorSpace = THREE.SRGBColorSpace;
+let lastArt = -1;
+function paintArt(k){
+  if (Math.abs(k-lastArt) < .01) return; lastArt = k;
+  const g=ctx.createRadialGradient(256,256,20,256,256,256);
+  g.addColorStop(0,'#8f4d1f'); g.addColorStop(.8,'#6d3210'); g.addColorStop(1,'#b97c45');
+  ctx.fillStyle=g; ctx.fillRect(0,0,512,512);
+  ctx.globalAlpha=k; ctx.fillStyle='#fff0d6'; ctx.shadowColor='#f3dfc0'; ctx.shadowBlur=7;
+  for (let i=0;i<6;i++){            // rosetta leaves
+    const y=355-i*40, w=(135-i*17)*k;
+    ctx.beginPath(); ctx.moveTo(256-w,y-30);
+    ctx.quadraticCurveTo(256,y+48,256+w,y-30);
+    ctx.quadraticCurveTo(256,y+14,256-w,y-30); ctx.fill();
+  }
+  ctx.beginPath(); ctx.ellipse(256,118,20*k,28*k,0,0,7); ctx.fill();
+  ctx.fillRect(253,115,6,285*k);
+  ctx.globalAlpha=1; ctx.shadowBlur=0; artTex.needsUpdate=true;
+}
+const surface = mesh(new THREE.CircleGeometry(1,72), new THREE.MeshStandardMaterial({map:artTex, roughness:.4, envMapIntensity:.3}), cup);
+surface.rotation.x = -Math.PI/2;
+
+const jug = group(pour);
+const jugBody = group(jug); jugBody.position.set(.45,1.5,0);   // pivot at the spout
+mesh(lathe([[0,-.9],[.65,-.9],[.92,-.65],[.9,-.1],[.68,.45],[.8,.8]]), glass, jugBody, -.8,-.6,0);
+const jugCoffee = mesh(lathe([[0,-.86],[.62,-.86],[.87,-.63],[.85,-.2],[0,-.2]]), liquid, jugBody, -.8,-.6,0);
+mesh(new THREE.TorusGeometry(.55,.07,16,48,Math.PI), glass, jugBody, -1.6,-.55,0).rotation.z = Math.PI/2;
+
+// ---------- liquid streams ----------
+function stream(points, r){
+  const s = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p))), 80, r, 12), liquid);
+  s.userData.total = s.geometry.index.count; world.add(s); return s;
+}
+const grow = (s, head, tail=0) => {
+  const n = s.userData.total, a = Math.floor(tail*80)*72, b = Math.floor(head*80)*72;
+  s.visible = b > a; s.geometry.setDrawRange(a, Math.min(n, b-a));
+};
+const water = stream(helix.map(v=>[v.x, v.y-7, v.z]).filter((_,i)=>i%5===0).concat([[0,-6,0]]), .035);
+const drip  = stream([[0,-6.85,0],[.015,-7.8,0],[0,-8.1,0]], .045);
+const serve = stream([[.6,-12.37,0],[.38,-12.55,0],[.17,-13.3,0],[.08,-14.55,0]], .065);
+
+// ---------- falling grounds (instanced particles) ----------
+const N = 1400, grounds = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(.05,0), std('#4d2411',.85), N);
+grounds.frustumCulled = false; world.add(grounds);
+const seeds = Array.from({length:N}, () => ({o:Math.random(), a:Math.random()*Math.PI*2, r:Math.sqrt(Math.random()), s:.4+Math.random()*1.2}));
+const dummy = new THREE.Object3D();
+
+// steam
+const puff = document.createElement('canvas'); puff.width = puff.height = 64;
+{ const c=puff.getContext('2d'), g=c.createRadialGradient(32,32,0,32,32,32); g.addColorStop(0,'rgba(255,255,255,.9)'); g.addColorStop(1,'rgba(255,255,255,0)'); c.fillStyle=g; c.fillRect(0,0,64,64); }
+const steam = Array.from({length:18}, () => { const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(puff), transparent:true, depthWrite:false})); pour.add(s); return s; });
+
+// ---------- helpers ----------
+const clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
+const seg = (p,a,b) => { const t=clamp((p-a)/(b-a),0,1); return t*t*(3-2*t); };  // 0→1 between a and b
+const show = (id, v) => { const e=document.getElementById(id); e.style.opacity=v; e.style.visibility=v>.02?'visible':'hidden'; e.style.transform=`translateY(${(1-v)*40}px)`; };
+
+let target = 0, p = 0, mobile = false;
+const readScroll = () => target = clamp(scrollY / (document.documentElement.scrollHeight - innerHeight), 0, 1);
+addEventListener('scroll', readScroll, {passive:true});
+function resize(){
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth/innerHeight; mobile = innerWidth < 760;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize(); readScroll();
+document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => scrollTo({top:b.dataset.go*(document.documentElement.scrollHeight-innerHeight), behavior:'smooth'}));
+let mx=0,my=0; addEventListener('pointermove', e => { mx=e.clientX/innerWidth-.5; my=e.clientY/innerHeight-.5; });
+document.getElementById('msg').remove();
+
+// ---------- the whole story is a function of scroll progress p ----------
+function frame(ms){
+  const t = ms/1000;
+  p += (target-p)*.085;                       // smooth scrolling feel
+
+  show('c1', 1-seg(p,.34,.40));
+  show('c2', seg(p,.45,.51) * (1-seg(p,.70,.75)));
+  show('c3', seg(p,.81,.87));
+  document.getElementById('bar').style.width = p*100+'%';
+
+  const camY = lerp(0,-7,seg(p,.36,.54)) + lerp(0,-7,seg(p,.70,.82));
+  const dist = mobile ? Math.max(23, 12.5/camera.aspect) : Math.max(15, 24/camera.aspect);
+  const lift = mobile ? dist*.14 : 0;
+  world.position.x = mobile ? 0 : Math.min(3.1, camera.aspect*1.75);
+  camera.position.set(mx*.7, camY+lift-my*.5+.3, dist);
+  camera.lookAt(0, camY+lift, 0);
+  sun.position.set(-5, camY+7, 8); sun.target.position.set(world.position.x, camY, 0);
+
+  // 1-3: bean, ring, grinder
+  const arrive = seg(p,.10,.22), crack = seg(p,.23,.33);
+  bean.position.set(-1.25*arrive, Math.sin(t*1.3)*.1*(1-arrive) - .1*arrive, 1.1*arrive);
+  bean.rotation.set(.15, Math.sin(t*.6)*.35 + p*5*(1-arrive), -.5 + crack*2);
+  bean.scale.setScalar(1.25*(1-.35*arrive)*(1-crack)+.001);
+  ring.rotation.set(-.35 + p*1.5, .45 + Math.sin(t*.4)*.12, 0);
+  ring.scale.setScalar(1 - .25*arrive);
+  grinder.visible = p > .09;
+  grinder.position.set(lerp(4,.35,arrive), lerp(-3,.1,arrive), -.4);
+  grinder.rotation.y = lerp(-1.25, -.12, seg(p,.20,.34));
+  grinder.scale.setScalar(.35+.65*arrive);
+  burr.rotation.z = -p*70;
+  minis.forEach((m,i) => {
+    const a=i*2.4, k=seg(p,.23,.35), r=.3+k*(1.2+(i%4)*.45);
+    m.position.set(-1.25+Math.cos(a)*r, Math.sin(a)*r*.8 - seg(p,.34,.46)*(5+i%5), 1.1+Math.sin(i)*.6);
+    m.rotation.set(t*.5+i, i*2+p*9, i);
+    m.visible = k>.01 && p<.47;
+  });
+  orbs.forEach((o,i) => o.position.z = (i%2?-1.5:-2.4) + Math.sin(t*.7+i)*.35);
+
+  // 4: grounds fall from grinder (y=0) to the dripper (y=-6)
+  const flowStart = seg(p,.29,.40), flowStop = seg(p,.53,.62);
+  for (let i=0;i<N;i++){
+    const s=seeds[i], u=(s.o + t*.33 + p*5)%1;
+    const on = u < flowStart && u >= flowStop;
+    const wide = .12 + Math.sin(u*Math.PI)*.38;
+    dummy.position.set(lerp(.3,0,u)+Math.cos(s.a+u*9)*s.r*wide, lerp(-.75,-5.9,u), lerp(.45,0,u)+Math.sin(s.a+u*9)*s.r*wide);
+    dummy.rotation.set(s.a+u*8, s.o*9+u*5, 0);
+    dummy.scale.setScalar(on ? s.s : 0); dummy.updateMatrix(); grounds.setMatrixAt(i, dummy.matrix);
+  }
+  grounds.instanceMatrix.needsUpdate = true;
+  const heap = seg(p,.40,.57);
+  bed.scale.set(.35+.65*heap, heap+.001, .35+.65*heap); bed.visible = heap>.01;
+
+  // 5-6: water runs down the spiral, coffee drips into the carafe
+  spiral.visible = p > .35;
+  spiral.geometry.setDrawRange(0, Math.floor(seg(p,.35,.46)*400)*96);
+  grow(water, seg(p,.55,.63), seg(p,.72,.76));
+  grow(drip,  seg(p,.60,.64), seg(p,.76,.78));
+  const level = seg(p,.62,.76);
+  fill.scale.y = level+.001; fill.visible = level>.01;
+  drip.position.x = Math.sin(t*23)*.006;
+
+  // 7-8: jug tilts and pours into the cup
+  const enter = seg(p,.76,.83), tilt = seg(p,.82,.87) - seg(p,.94,.98);
+  jug.position.set(lerp(-3.5,0,enter) - seg(p,.95,1)*3.5, seg(p,.95,1)*1.5, 0);
+  jug.visible = p>.74 && p<.995;
+  jugBody.rotation.z = -tilt*.82;
+  jugCoffee.scale.y = 1 - seg(p,.86,.95)*.12;
+  grow(serve, seg(p,.862,.885), seg(p,.94,.962));
+  const full = seg(p,.875,.95);
+  surface.position.y = lerp(.4,1.36,full);
+  surface.scale.setScalar(lerp(.75,1.215,full));
+  surface.visible = full>.01;
+  paintArt(seg(p,.945,.995));
+  cup.rotation.y = lerp(-.35,0,full);
+  cup.rotation.x = seg(p,.93,1)*.5;           // tip the cup to reveal the art
+  steam.forEach((s,i) => {
+    const u=(t*.16+i/18)%1;
+    s.position.set(Math.sin(u*7+i)*.35*u + (i%5-2)*.14, -.25+u*2.1, .2);
+    s.scale.setScalar(.25+u*.8);
+    s.material.opacity = Math.sin(u*Math.PI)*.35*seg(p,.93,.99);
+  });
+  renderer.render(scene, camera);
+}
+renderer.setAnimationLoop(frame);
+</script>
+</body>
+</html>
